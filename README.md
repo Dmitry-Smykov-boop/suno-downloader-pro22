@@ -104,3 +104,15 @@ SQLAlchemy returns a connection to the pool, and Alembic may accidentally inspec
 `public.users` (which can belong to another application). You can override the
 schema with `APP_DB_SCHEMA` using a simple PostgreSQL identifier. Do not delete
 or rename existing `public` tables.
+
+
+## Публичный режим (V3.5)
+Веб-сайт работает без регистрации, входа, паролей и пользовательских сессий.
+Все посетители используют одну общую библиотеку: загружают аудио/ZIP, добавляют
+ссылки Suno и видят, редактируют или удаляют общие записи. Это означает, что
+любой посетитель может также изменить или удалить общедоступный трек.
+Для приватной библиотеки этот режим использовать нельзя.
+Данные приложения и таблицы Alembic размещаются в отдельной схеме PostgreSQL
+`suno_app`, чтобы не затрагивать `public.users`
+другого приложения. Внутренний технический владелец используется только для
+сохранения совместимости с прежними связями `owner_id`; входа для него нет.

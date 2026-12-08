@@ -1,6 +1,7 @@
 from alembic import op
 import sqlalchemy as sa
 from sqlalchemy import inspect
+from app.database import APP_DB_SCHEMA
 
 revision = "0002_library_jobs"
 down_revision = "0001_initial"
@@ -8,51 +9,42 @@ branch_labels = None
 depends_on = None
 
 
-def _ensure_column(table: str, column: sa.Column) -> None:
-    inspector = inspect(op.get_bind())
-    existing = {item["name"] for item in inspector.get_columns(table)}
-    if column.name not in existing:
-        op.add_column(table, column)
-
-
-def _ensure_index(name: str, table: str, columns: list[str]) -> None:
-    inspector = inspect(op.get_bind())
-    if not any(index["name"] == name for index in inspector.get_indexes(table)):
-        op.create_index(name, table, columns)
+def _inspector():
+    return inspect(op.get_bind())
 
 
 def upgrade():
-    inspector = inspect(op.get_bind())
-    if not inspector.has_table("tracks"):
-        raise RuntimeError("Cannot apply library migration: table 'tracks' does not exist.")
-    _ensure_column("tracks", sa.Column("cover_name", sa.String(500), nullable=True))
-    _ensure_column("tracks", sa.Column("lyrics", sa.Text(), nullable=True))
-    _ensure_column("tracks", sa.Column("tags", sa.String(500), nullable=True))
+    inspector = _inspector()
+    if not inspector.has_table("tracks", schema=APP_DB_SCHEMA):
+        raise RuntimeError(f"Missing {APP_DB_SCHEMA}.tracks; run the initial migration first.")
+    existing = {c["name"] for c in inspector.get_columns("tracks", schema=APP_DB_SCHEMA)}
+    for column in (
+        sa.Column("cover_name", sa.String(500), nullable=True),
+        sa.Column("lyrics", sa.Text(), nullable=True),
+        sa.Column("tags", sa.String(500), nullable=True),
+    ):
+        if column.name not in existing:
+            op.add_column("tracks", column, schema=APP_DB_SCHEMA)
 
-    inspector = inspect(op.get_bind())
-    if not inspector.has_table("import_jobs"):
+    if not _inspector().has_table("import_jobs", schema=APP_DB_SCHEMA):
         op.create_table(
             "import_jobs",
             sa.Column("id", sa.Integer(), primary_key=True),
-            sa.Column("owner_id", sa.Integer(), sa.ForeignKey("users.id", ondelete="CASCADE"), nullable=False),
+            sa.Column("owner_id", sa.Integer(), sa.ForeignKey(f"{APP_DB_SCHEMA}.users.id", ondelete="CASCADE"), nullable=False),
             sa.Column("archive_name", sa.String(500), nullable=False),
             sa.Column("status", sa.String(30), nullable=False, server_default="queued"),
             sa.Column("imported_count", sa.Integer(), nullable=False, server_default="0"),
             sa.Column("error_text", sa.Text(), nullable=True),
             sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
+            schema=APP_DB_SCHEMA,
         )
-    else:
-        existing = {column["name"] for column in inspector.get_columns("import_jobs")}
-        required = {"id", "owner_id", "archive_name", "status", "imported_count", "error_text", "created_at"}
-        missing = required - existing
-        if missing:
-            raise RuntimeError(f"Existing table 'import_jobs' is incompatible; missing columns: {', '.join(sorted(missing))}.")
-    _ensure_index("ix_import_jobs_owner_id", "import_jobs", ["owner_id"])
-    _ensure_index("ix_import_jobs_status", "import_jobs", ["status"])
+    indexes = {i["name"] for i in _inspector().get_indexes("import_jobs", schema=APP_DB_SCHEMA)}
+    for name, cols in (("ix_import_jobs_owner_id", ["owner_id"]), ("ix_import_jobs_status", ["status"])):
+        if name not in indexes:
+            op.create_index(name, "import_jobs", cols, schema=APP_DB_SCHEMA)
 
 
 def downgrade():
-    op.drop_table("import_jobs")
-    op.drop_column("tracks", "tags")
-    op.drop_column("tracks", "lyrics")
-    op.drop_column("tracks", "cover_name")
+    op.drop_table("import_jobs", schema=APP_DB_SCHEMA)
+    for col in ("tags", "lyrics", "cover_name"):
+        op.drop_column("tracks", col, schema=APP_DB_SCHEMA)

@@ -85,3 +85,11 @@ SQLAlchemy returns a connection to the pool, and Alembic may accidentally inspec
 `public.users` (which can belong to another application). You can override the
 schema with `APP_DB_SCHEMA` using a simple PostgreSQL identifier. Do not delete
 or rename existing `public` tables.
+
+
+## V3.5: публичная общая библиотека
+Вход и регистрация больше не требуются. Главная страница открывает общую библиотеку.
+Все посетители могут загружать аудио/ZIP, добавлять ссылки, слушать и скачивать.
+Анонимное редактирование и удаление отключены.
+Приложение использует отдельную PostgreSQL-схему `suno_app`; переменная `APP_DB_SCHEMA`
+необязательна (по умолчанию `suno_app`). Таблицы `public` не затрагиваются.
