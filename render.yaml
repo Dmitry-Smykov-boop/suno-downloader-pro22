@@ -1,0 +1,12 @@
+service:
+  type: web
+  name: suno-downloader-2026
+  env: python
+  buildCommand: pip install -r requirements.txt
+  startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+  envVars:
+    DATABASE_URL: postgresql+psycopg2://neondb_owner:npg_JPZXHTD9I1yM@ep-lingering-firefly-bdwyo6yf-pooler.c-8.us-east-2.aws.neon.tech/neondb?sslmode=require&channel_binding=require
+    SECRET_KEY: changeme
+    ENVIRONMENT: production
+    MEDIA_DIR: /var/data/media
+    MAX_UPLOAD_MB: "250"
