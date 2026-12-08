@@ -1,0 +1,32 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: suno
+      POSTGRES_USER: suno
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-please-change-this}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U suno -d suno"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  web:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://suno:${POSTGRES_PASSWORD:-please-change-this}@db:5432/suno
+      MEDIA_DIR: /app/data/media
+    ports:
+      - "8000:8000"
+    volumes:
+      - media_data:/app/data/media
+    depends_on:
+      db:
+        condition: service_healthy
+volumes:
+  postgres_data:
+  media_data:
