@@ -1,8 +1,8 @@
-import os, uuid, zipfile, asyncio, smtplib, mimetypes, re
+import os, uuid, zipfile, asyncio, smtplib, mimetypes, re, io, csv, json
 from email.message import EmailMessage
 from pathlib import Path, PurePosixPath
 from fastapi import FastAPI, Request, Depends, Form, UploadFile, File, HTTPException
-from fastapi.responses import HTMLResponse, RedirectResponse, FileResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, FileResponse, StreamingResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session
@@ -10,7 +10,7 @@ from sqlalchemy import or_, func
 from app.database import get_db, SessionLocal
 from app.models import User, Track, ImportJob, TrackEvent
 from app.export_import import read_records, indexes, match, mapped, AUDIO_EXT, IMAGE_EXT
-from app.providers.suno import validate_suno_url, public_link_title, fetch_public_metadata, fetch_public_cover
+from app.providers.suno import validate_suno_url, public_link_title, fetch_public_metadata, fetch_public_cover, fetch_public_audio
 from app.audio import inspect_audio
 from app.storage import MEDIA_DIR as STORAGE_DIR, put_file, local_path, open_s3, delete_object
 
@@ -394,7 +394,7 @@ async def api_suno_preview(url: str, request: Request):
     return {"url":safe_url,"metadata_available":bool(metadata.get("title") or metadata.get("image_url") or metadata.get("lyrics")),
             "title":metadata.get("title"),"artist":metadata.get("artist"),"description":metadata.get("description"),
             "cover_url":metadata.get("image_url"),"lyrics":metadata.get("lyrics"),"resolved_url":metadata.get("resolved_url"),
-            "audio_available":False,"audio_note":"Публичная HTML-страница не подтверждает доступ к аудиофайлу."}
+            "audio_available":bool(metadata.get("audio_url")),"audio_note":"Найден публичный аудиоадрес; можно проверить загрузку." if metadata.get("audio_url") else "Suno не показал прямой публичный аудиофайл в HTML."}
 
 @app.post("/api/tracks/link")
 async def api_track_link(payload: dict, request: Request, db: Session=Depends(get_db)):
@@ -426,6 +426,70 @@ async def api_track_link(payload: dict, request: Request, db: Session=Depends(ge
     db.add(track); db.commit(); db.refresh(track)
     result=_track_json(track); result["metadata_available"]=bool(meta.get("title") or meta.get("image_url") or meta.get("lyrics"))
     return result
+
+
+@app.post("/api/tracks/{track_id}/resolve-audio")
+async def api_resolve_public_audio(track_id: int, request: Request, db: Session=Depends(get_db)):
+    """Download only media explicitly exposed in anonymous public page HTML."""
+    enforce_rate_limit(request, "public-audio-resolve", 5, 3600)
+    track=db.get(Track, track_id)
+    if not track or not track.source_url:
+        raise HTTPException(404, "Ссылка Suno не найдена.")
+    if track.file_name:
+        return {**_track_json(track), "message":"Аудиофайл уже прикреплён."}
+    try:
+        meta=await fetch_public_metadata(track.source_url)
+        audio_url=meta.get("audio_url")
+        if not audio_url:
+            raise ValueError("Suno не предоставляет прямой публичный аудиофайл для этой ссылки. Используйте официальный экспорт или прикрепите свой файл.")
+        raw, ext, mime=await fetch_public_audio(audio_url)
+        temp=MEDIA_DIR/f"tmp-{uuid.uuid4().hex}{ext}"
+        temp.write_bytes(raw)
+        key=f"audio/{uuid.uuid4().hex}{ext}"
+        backend=put_file(key,temp,mime)
+        track.file_name=key; track.storage_backend=backend; track.mime_type=mime
+        track.file_size=len(raw); track.audio_format=ext.lstrip(".")
+        track.source_type="suno_link"
+        if meta.get("title") and (not track.title or track.title in {"Трек Suno", "Плейлист Suno"}): track.title=meta["title"][:300]
+        if meta.get("artist") and not track.artist: track.artist=meta["artist"][:200]
+        if meta.get("lyrics") and not track.lyrics: track.lyrics=meta["lyrics"][:20000]
+        track.notes="Аудио получено по прямому публичному URL, обнаруженному в HTML страницы Suno без Cookie и обхода ограничений."
+        db.commit(); db.refresh(track)
+        return {**_track_json(track), "message":"Публичный аудиофайл загружен."}
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    except Exception as exc:
+        raise HTTPException(502, "Не удалось получить публичный аудиофайл. Ссылка и доступность аудио не подменялись.") from exc
+
+
+@app.get("/api/tracks/{track_id}/asset-pack")
+def api_asset_pack(track_id: int, db: Session=Depends(get_db)):
+    track=db.get(Track, track_id)
+    if not track: raise HTTPException(404, "Трек не найден")
+    output=io.BytesIO()
+    with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as zf:
+        metadata={"id":track.id,"title":track.title,"artist":track.artist,"source_url":track.source_url,
+                  "audio_available":bool(track.file_name),"audio_format":track.audio_format,"mime_type":track.mime_type,
+                  "duration_seconds":track.duration_seconds,"lyrics_available":bool(track.lyrics),"cover_available":bool(track.cover_name),
+                  "created_at":track.created_at.isoformat() if track.created_at else None,"notes":track.notes}
+        zf.writestr("metadata.json", json.dumps(metadata, ensure_ascii=False, indent=2))
+        csv_buffer=io.StringIO(); writer=csv.DictWriter(csv_buffer, fieldnames=["id","title","artist","source_url","audio_format","audio_available"])
+        writer.writeheader(); writer.writerow({"id":track.id,"title":track.title,"artist":track.artist or "","source_url":track.source_url or "","audio_format":track.audio_format or "","audio_available":bool(track.file_name)})
+        zf.writestr("tracks.csv", csv_buffer.getvalue())
+        if track.file_name:
+            if track.storage_backend == "s3":
+                audio_body=open_s3(track.file_name).read()
+            else:
+                audio_body=local_path(track.file_name).read_bytes()
+            zf.writestr(f"audio/{Path(track.file_name).name}", audio_body)
+        if track.cover_name:
+            if track.cover_storage_backend == "s3": cover_body=open_s3(track.cover_name).read()
+            else: cover_body=local_path(track.cover_name).read_bytes()
+            zf.writestr(f"cover/{Path(track.cover_name).name}", cover_body)
+        if track.lyrics:
+            zf.writestr("lyrics.txt", track.lyrics)
+    safe=re.sub(r"[^A-Za-z0-9._-]+", "_", track.title).strip("._")[:80] or f"track-{track.id}"
+    return Response(output.getvalue(), media_type="application/zip", headers={"Content-Disposition":f'attachment; filename="{safe}-asset-pack.zip"'})
 
 @app.post("/api/tracks/upload")
 async def api_track_upload(request: Request, file: UploadFile=File(...), track_id: int|None=None,

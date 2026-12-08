@@ -92,6 +92,9 @@ def _walk_json(value, result):
                 result["title"] = result.get("title") or v.strip()
             if isinstance(v, str) and lk in {"image", "image_url", "thumbnailurl"}:
                 result["image_url"] = result.get("image_url") or v.strip()
+            if isinstance(v, str) and lk in {"audio_url", "audiourl", "audio", "stream_url", "streamurl", "download_url", "downloadurl"}:
+                if v.strip().startswith("https://"):
+                    result["audio_url"] = result.get("audio_url") or v.strip()
             if isinstance(v, str) and lk in {"author", "creator", "artist"}:
                 result["artist"] = result.get("artist") or v.strip()
             _walk_json(v, result)
@@ -111,6 +114,7 @@ def parse_public_html(html: str, final_url: str = "") -> dict:
         "description": m.get("og:description") or m.get("description"),
         "image_url": m.get("og:image") or m.get("twitter:image"),
         "lyrics": visible_lyrics or None,
+        "audio_url": m.get("og:audio") or m.get("og:audio:secure_url") or m.get("music:song"),
         "resolved_url": final_url or None,
     }
     for raw in parser.json_ld:
@@ -123,6 +127,8 @@ def parse_public_html(html: str, final_url: str = "") -> dict:
             result[key] = result[key][:20000 if key == "lyrics" else 2000]
     if result.get("image_url") and final_url:
         result["image_url"] = urljoin(final_url, result["image_url"])
+    if result.get("audio_url") and final_url:
+        result["audio_url"] = urljoin(final_url, result["audio_url"])
     return result
 
 
@@ -182,3 +188,25 @@ async def fetch_public_cover(url: str) -> bytes | None:
     if not headers.get("content-type", "").lower().startswith("image/"):
         return None
     return body
+
+
+async def fetch_public_audio(url: str) -> tuple[bytes, str, str]:
+    """Fetch an explicitly exposed public audio URL from the limited Suno CDN allowlist."""
+    parsed = urlparse(url or "")
+    if parsed.scheme != "https" or (parsed.hostname or "").lower() not in MEDIA_HOSTS:
+        raise ValueError("Публичный аудиоадрес отсутствует или находится вне разрешённого CDN Suno.")
+    headers = {"User-Agent": "SUNO-DOWNLOADER-PRO/3.8 (+public media only)", "Accept": "audio/*,application/octet-stream;q=0.8"}
+    async with httpx.AsyncClient(timeout=httpx.Timeout(45.0, connect=8.0), headers=headers) as client:
+        response_headers, body, final_url = await _safe_get(client, url, MEDIA_HOSTS, 250 * 1024 * 1024)
+    mime = response_headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    signatures = [(b"ID3", ".mp3", "audio/mpeg"), (b"RIFF", ".wav", "audio/wav"), (b"fLaC", ".flac", "audio/flac"), (b"OggS", ".ogg", "audio/ogg")]
+    ext = None
+    for magic, suffix, canonical_mime in signatures:
+        if body.startswith(magic):
+            ext, mime = suffix, canonical_mime
+            break
+    if ext is None and len(body) > 12 and body[4:8] == b"ftyp":
+        ext, mime = ".m4a", "audio/mp4"
+    if ext is None or not body:
+        raise ValueError("CDN не вернул распознаваемый аудиофайл. Оригинал не был скачан.")
+    return body, ext, mime

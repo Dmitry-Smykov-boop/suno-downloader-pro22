@@ -1,3 +1,7 @@
+# V3.8 Complete Asset Downloader
+
+See `V3_8_CHANGELOG.md`. Public audio resolution works only when Suno exposes a direct public media URL in anonymous page metadata. Complete Asset Pack is available at `/api/tracks/{id}/asset-pack`.
+
 # SUNO DOWNLOADER PRO
 
 Веб-приложение для личной музыкальной библиотеки и импорта доступных пользователю аудиофайлов.
