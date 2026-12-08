@@ -1,5 +1,6 @@
 import os
-from sqlalchemy import create_engine
+import re
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 
@@ -21,7 +22,28 @@ DATABASE_URL = normalize_database_url(
         "postgresql+psycopg://suno:suno_change_me@localhost:5432/suno",
     )
 )
+# Keep this application isolated from unrelated tables in the Neon public schema.
+# In the reported database, public.users belongs to another application and has
+# columns such as user_id/balance/referral_code rather than this app's user model.
+APP_DB_SCHEMA = os.getenv("APP_DB_SCHEMA", "suno_app").strip()
+if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", APP_DB_SCHEMA):
+    raise ValueError("APP_DB_SCHEMA must be a simple PostgreSQL schema identifier")
+
 engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+
+
+@event.listens_for(engine, "connect")
+def _set_application_schema(dbapi_connection, connection_record):
+    """Create and select the app-owned schema on each PostgreSQL connection."""
+    if engine.dialect.name != "postgresql":
+        return
+    cursor = dbapi_connection.cursor()
+    try:
+        # APP_DB_SCHEMA is restricted to safe identifier characters above.
+        cursor.execute(f'CREATE SCHEMA IF NOT EXISTS "{APP_DB_SCHEMA}"')
+        cursor.execute(f'SET search_path TO "{APP_DB_SCHEMA}", public')
+    finally:
+        cursor.close()
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 
 

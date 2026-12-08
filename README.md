@@ -89,3 +89,6 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000
 
 ## Проверки
 Базовая проверка синтаксиса: `python -m compileall -q app migrations`. Тест сопоставления метаданных: `python -m unittest discover -s tests`.
+
+
+PostgreSQL: таблицы приложения размещаются в отдельной схеме `suno_app` (переменная Render `APP_DB_SCHEMA`, по умолчанию `suno_app`), чтобы не конфликтовать с таблицами других приложений в `public`.

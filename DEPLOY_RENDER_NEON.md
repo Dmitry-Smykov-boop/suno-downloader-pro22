@@ -52,3 +52,24 @@
 Render. Не удаляйте таблицы, не очищайте Neon и не выполняйте `alembic stamp`
 вручную. После деплоя проверьте лог запуска: ожидается успешное завершение
 `alembic upgrade head`, затем запуск Uvicorn.
+
+## Изоляция таблиц в Neon
+
+Приложение хранит свои таблицы в отдельной PostgreSQL-схеме `suno_app`, а не в
+`public`. Это важно, если в `public` уже есть таблицы других проектов. При
+подключении приложение создаёт схему при необходимости и устанавливает
+`search_path` в `suno_app, public`. Существующие таблицы `public.users` и другие
+таблицы не удаляются, не переименовываются и не изменяются.
+
+При необходимости имя схемы можно изменить переменной Render `APP_DB_SCHEMA`,
+но обычно оставляйте значение `suno_app`. После деплоя таблицы SUNO DOWNLOADER PRO
+и `alembic_version` должны находиться в схеме `suno_app`.
+
+Для проверки выполните в Neon SQL Editor:
+
+```sql
+SELECT table_schema, table_name
+FROM information_schema.tables
+WHERE table_schema IN ('public', 'suno_app')
+ORDER BY table_schema, table_name;
+```
