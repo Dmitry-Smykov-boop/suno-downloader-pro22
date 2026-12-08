@@ -22,6 +22,9 @@ from app.providers.suno import (
 )
 from app.audio import inspect_audio
 
+# Resolve static and templates paths relative to this file
+_APP_DIR = Path(__file__).resolve().parent
+
 APP_NAME = os.getenv("APP_NAME", "Suno Downloader")
 MEDIA_DIR = Path(os.getenv("MEDIA_DIR", "/app/data/media"))
 MEDIA_DIR.mkdir(parents=True, exist_ok=True)
@@ -30,8 +33,8 @@ ALLOWED_EXT = {".mp3", ".wav", ".m4a", ".flac", ".ogg"}
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp"}
 
 app = FastAPI(title=APP_NAME)
-app.mount("/static", StaticFiles(directory="app/static"), name="static")
-templates = Jinja2Templates(directory="app/templates")
+app.mount("/static", StaticFiles(directory=str(_APP_DIR / "static")), name="static")
+templates = Jinja2Templates(directory=str(_APP_DIR / "templates"))
 
 
 # ---------------------------------------------------------------------------
