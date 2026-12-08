@@ -16,3 +16,11 @@
 - Existing legacy uploads and ZIP importer are retained.
 - Migration `0004_audio_library` is additive and scoped to `suno_app`.
 - No `public.*` table is created, modified or deleted.
+
+
+## V3.6.1 — Official Suno export handoff
+- Added an explicit "Open Suno for official WAV" action on link-only track cards.
+- Added `/tracks/{id}/official-export`, which validates the stored Suno URL and redirects to the official public song page.
+- Added API metadata `official_export_url` and `official_export_page`; these are Suno page links, never direct audio URLs.
+- Clarified the workflow: download WAV in Suno (where the account/track offers it), then upload/attach the exported file to the library.
+- No scraping, hidden API, cookies, stream ripping, media decryption, or access-control bypass is implemented.

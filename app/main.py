@@ -10,7 +10,7 @@ from sqlalchemy import or_, func
 from app.database import get_db, SessionLocal
 from app.models import User, Track, ImportJob, TrackEvent
 from app.export_import import read_records, indexes, match, mapped, AUDIO_EXT, IMAGE_EXT
-from app.providers.suno import validate_suno_url, public_link_title
+from app.providers.suno import validate_suno_url, public_link_title, fetch_public_metadata, fetch_public_cover
 from app.audio import inspect_audio
 from app.storage import MEDIA_DIR as STORAGE_DIR, put_file, local_path, open_s3, delete_object
 
@@ -128,10 +128,38 @@ async def import_link(request: Request,url: str=Form(...),title: str|None=Form(N
     user=current_user(request,db)
     try: safe_url=validate_suno_url(url)
     except ValueError as e: raise HTTPException(400,str(e))
+    public_meta={}
+    try:
+        public_meta=await fetch_public_metadata(safe_url)
+    except Exception:
+        # Public pages may block anonymous requests or omit metadata; saving the link still works.
+        public_meta={}
     cover_name, cover_backend=await store_cover(cover)
-    db.add(Track(owner_id=user.id,title=(title or public_link_title(safe_url))[:300],
-        artist=(artist or "")[:200] or None,source_url=safe_url,cover_name=cover_name,
-        cover_storage_backend=cover_backend,source_type="suno_link",notes="Ссылка сохранена. Аудио добавляется через официальный экспорт Suno или собственный файл."))
+    if not cover_name and public_meta.get("image_url"):
+        try:
+            raw_cover=await fetch_public_cover(public_meta["image_url"])
+            if raw_cover:
+                from io import BytesIO
+                from PIL import Image
+                image=Image.open(BytesIO(raw_cover))
+                if image.format in {"JPEG","PNG","WEBP"} and image.width*image.height <= 20_000_000:
+                    image.verify(); image=Image.open(BytesIO(raw_cover)).convert("RGB")
+                    cover_path=MEDIA_DIR/f"tmp-{uuid.uuid4().hex}.jpg"
+                    image.save(cover_path,"JPEG",quality=90,optimize=True)
+                    cover_name=f"covers/{uuid.uuid4().hex}.jpg"
+                    cover_backend=put_file(cover_name,cover_path,"image/jpeg")
+        except Exception:
+            cover_name=None; cover_backend="local"
+    chosen_title=title or public_meta.get("title") or public_link_title(safe_url)
+    chosen_artist=artist or public_meta.get("artist")
+    notes="Публичная ссылка сохранена. Аудио загружается только из разрешённого источника или официального экспорта."
+    if not public_meta.get("title") and not public_meta.get("image_url") and not public_meta.get("lyrics"):
+        notes += " Публичные метаданные Suno анонимно не предоставлены; можно заполнить карточку вручную."
+    db.add(Track(owner_id=user.id,title=str(chosen_title)[:300],
+        artist=str(chosen_artist or "")[:200] or None,source_url=safe_url,cover_name=cover_name,
+        cover_storage_backend=cover_backend,lyrics=public_meta.get("lyrics"),
+        tags=(public_meta.get("description") or "")[:500] or None,
+        source_type="suno_link",notes=notes))
     db.commit()
     return RedirectResponse("/",303)
 
@@ -298,6 +326,22 @@ def media(track_id: int,request: Request,db: Session=Depends(get_db)):
     if not path.is_file(): raise HTTPException(404)
     return FileResponse(path,media_type=track.mime_type or "application/octet-stream",filename=track.title+path.suffix,content_disposition_type="inline")
 
+@app.get("/tracks/{track_id}/official-export")
+def open_official_export(track_id: int, db: Session=Depends(get_db)):
+    """Send the visitor to the public Suno page for its own official export flow.
+
+    This intentionally does not fetch, decrypt, scrape, or proxy Suno media.
+    """
+    track=db.get(Track,track_id)
+    if not track or not track.source_url:
+        raise HTTPException(404,"У этой записи нет ссылки Suno")
+    try:
+        safe_url=validate_suno_url(track.source_url)
+    except ValueError:
+        raise HTTPException(400,"Сохранённая ссылка Suno некорректна")
+    return RedirectResponse(safe_url, status_code=302)
+
+
 @app.get("/tracks/{track_id}/download")
 def download_track(track_id: int,request: Request,db: Session=Depends(get_db)):
     user=current_user(request,db); track=db.get(Track,track_id)
@@ -331,19 +375,57 @@ def _track_json(t: Track):
         "mime_type":t.mime_type,"file_size":t.file_size,"created_at":t.created_at.isoformat() if t.created_at else None,
         "cover_url":f"/covers/{t.id}" if t.cover_name else None,
         "audio_url":f"/media/{t.id}" if t.file_name else None,
-        "download_url":f"/api/tracks/{t.id}/download" if t.file_name else None}
+        "download_url":f"/api/tracks/{t.id}/download" if t.file_name else None,
+        # This is the official Suno song page, not a direct media URL.
+        "official_export_url":t.source_url if t.source_url else None,
+        "official_export_page":f"/tracks/{t.id}/official-export" if t.source_url else None,
+        "lyrics":t.lyrics,"tags":t.tags,"notes":t.notes}
+
+@app.get("/api/suno/preview")
+async def api_suno_preview(url: str, request: Request):
+    enforce_rate_limit(request,"suno-preview",30,3600)
+    try:
+        safe_url=validate_suno_url(url)
+        metadata=await fetch_public_metadata(safe_url)
+    except ValueError as exc:
+        raise HTTPException(400,str(exc))
+    except Exception:
+        raise HTTPException(502,"Не удалось получить публичные метаданные Suno. Ссылку всё равно можно сохранить вручную.")
+    return {"url":safe_url,"metadata_available":bool(metadata.get("title") or metadata.get("image_url") or metadata.get("lyrics")),
+            "title":metadata.get("title"),"artist":metadata.get("artist"),"description":metadata.get("description"),
+            "cover_url":metadata.get("image_url"),"lyrics":metadata.get("lyrics"),"resolved_url":metadata.get("resolved_url"),
+            "audio_available":False,"audio_note":"Публичная HTML-страница не подтверждает доступ к аудиофайлу."}
 
 @app.post("/api/tracks/link")
-def api_track_link(payload: dict, request: Request, db: Session=Depends(get_db)):
+async def api_track_link(payload: dict, request: Request, db: Session=Depends(get_db)):
     enforce_rate_limit(request,"api-link",20,3600)
     try: safe_url=validate_suno_url(str(payload.get("url","")))
     except ValueError as exc: raise HTTPException(400,str(exc))
+    try: meta=await fetch_public_metadata(safe_url)
+    except Exception: meta={}
     user=current_user(request,db)
-    track=Track(owner_id=user.id,title=str(payload.get("title") or public_link_title(safe_url))[:300],
-        artist=str(payload.get("artist") or "")[:200] or None,source_url=safe_url,
-        source_type="suno_link",notes="Аудио не извлекается из публичной ссылки; загрузите официальный экспорт.")
+    cover_name=None; cover_backend="local"
+    if meta.get("image_url"):
+        try:
+            raw=await fetch_public_cover(meta["image_url"])
+            if raw:
+                from io import BytesIO
+                from PIL import Image
+                image=Image.open(BytesIO(raw))
+                if image.format in {"JPEG","PNG","WEBP"} and image.width*image.height <= 20_000_000:
+                    image.verify(); image=Image.open(BytesIO(raw)).convert("RGB")
+                    path=MEDIA_DIR/f"tmp-{uuid.uuid4().hex}.jpg"; image.save(path,"JPEG",quality=90,optimize=True)
+                    cover_name=f"covers/{uuid.uuid4().hex}.jpg"; cover_backend=put_file(cover_name,path,"image/jpeg")
+        except Exception:
+            cover_name=None; cover_backend="local"
+    track=Track(owner_id=user.id,title=str(payload.get("title") or meta.get("title") or public_link_title(safe_url))[:300],
+        artist=str(payload.get("artist") or meta.get("artist") or "")[:200] or None,source_url=safe_url,
+        cover_name=cover_name,cover_storage_backend=cover_backend,lyrics=meta.get("lyrics"),
+        tags=(meta.get("description") or "")[:500] or None,
+        source_type="suno_link",notes="Публичные метаданные получены без Cookie. Аудио доступно только при наличии разрешённого прямого источника или официального экспорта.")
     db.add(track); db.commit(); db.refresh(track)
-    return _track_json(track)
+    result=_track_json(track); result["metadata_available"]=bool(meta.get("title") or meta.get("image_url") or meta.get("lyrics"))
+    return result
 
 @app.post("/api/tracks/upload")
 async def api_track_upload(request: Request, file: UploadFile=File(...), track_id: int|None=None,
