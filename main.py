@@ -1,12 +1,11 @@
-#!/usr/bin/env python
-"""Entry point for Render deployment - Suno Downloader"""
+"""Entry point for Render deployment."""
 import sys
 import os
 
-# Add project root to Python path
+# Add project root to path so we can import the app package
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-# Import FastAPI application from the app package
+# Import the FastAPI application from the app package
 from app.main import app
 
 if __name__ == "__main__":
