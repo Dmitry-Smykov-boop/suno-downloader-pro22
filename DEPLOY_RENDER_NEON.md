@@ -93,3 +93,17 @@ or rename existing `public` tables.
 Анонимное редактирование и удаление отключены.
 Приложение использует отдельную PostgreSQL-схему `suno_app`; переменная `APP_DB_SCHEMA`
 необязательна (по умолчанию `suno_app`). Таблицы `public` не затрагиваются.
+
+
+## V3.6: Audio Importer и объектное хранилище
+
+Для MP3/WAV загрузок задайте `MAX_UPLOAD_MB`. По умолчанию файлы сохраняются в `MEDIA_DIR`.
+Для S3-compatible bucket задайте `S3_BUCKET`, `S3_ENDPOINT_URL` (если провайдер не AWS),
+`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_DEFAULT_REGION`.
+Ключи задавайте только в Render Environment, не в репозитории.
+
+Установите `LIBRARY_ADMIN_TOKEN` (Render может сгенерировать случайное значение).
+Для административного изменения/удаления API передавайте его в заголовке `X-Admin-Token`.
+Не включайте этот токен в публичный frontend.
+После обновления V3.5 миграция `0004_audio_library` добавит поля длительности, формата
+и backend-хранилища в `suno_app.tracks`; существующие записи и `public.*` не затрагиваются.

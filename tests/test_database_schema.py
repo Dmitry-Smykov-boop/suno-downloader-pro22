@@ -12,8 +12,10 @@ def test_schema_identifier_validation_is_strict():
         assert not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", value)
 
 
-def test_postgres_schema_setup_uses_dedicated_schema():
-    from app.database import _set_application_schema, APP_DB_SCHEMA
+def test_postgres_schema_setup_uses_dedicated_schema(monkeypatch):
+    from app.database import _set_application_schema, APP_DB_SCHEMA, engine
+    # Force the PostgreSQL branch even when the test suite uses SQLite locally.
+    monkeypatch.setattr(engine.dialect, "name", "postgresql")
 
     class Cursor:
         def __init__(self):

@@ -11,6 +11,8 @@ services:
         value: production
       - key: DATABASE_URL
         sync: false
+      - key: APP_DB_SCHEMA
+        value: suno_app
       - key: SECRET_KEY
         generateValue: true
       - key: ADMIN_BOOTSTRAP_TOKEN
@@ -19,6 +21,8 @@ services:
         value: /var/data/media
       - key: MAX_UPLOAD_MB
         value: "250"
+      - key: LIBRARY_ADMIN_TOKEN
+        generateValue: true
       - key: SESSION_COOKIE_SECURE
         value: "true"
       - key: PUBLIC_BASE_URL

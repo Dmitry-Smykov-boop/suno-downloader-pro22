@@ -6,7 +6,7 @@
 ## Возможности
 - Регистрация первого администратора через одноразовую команду `create-admin`.
 - Вход в админ-панель, управление пользователями и библиотекой.
-- Добавление публичных ссылок Suno в общую библиотеку: `https://suno.com/s/CODE`, `https://www.suno.com/s/CODE`, `https://suno.com/song/ID`, `https://suno.com/playlist/ID` (без обхода авторизации; регистрация не нужна).
+- Импорт отдельных публичных ссылок Suno в каталог (без обхода авторизации).
 - Загрузка собственных экспортированных MP3/WAV/M4A/FLAC файлов.
 - Массовая загрузка нескольких файлов и ZIP-архивов.
 - Поиск, фильтрация, встроенный аудиоплеер и скачивание собственных загруженных файлов.
@@ -118,14 +118,31 @@ or rename existing `public` tables.
 сохранения совместимости с прежними связями `owner_id`; входа для него нет.
 
 
-## Версия 3.6 (исправления)
-См. `V3_6_FIXED_CHANGELOG.md`. Кратко: короткие ссылки `/s/` принимаются,
-все таблицы и внешние ключи явно находятся в схеме `suno_app`, миграции и модели согласованы.
+## V3.6 — публичные ссылки и Audio Importer
 
-## Тесты
-```bash
-pip install -r requirements.txt pytest
-MEDIA_DIR=/tmp/media DATABASE_URL=postgresql+psycopg://user:pass@localhost/db pytest -q tests
-```
-Тесты ссылок (`tests/test_suno_links.py`) и схемы (`tests/test_models_schema.py`) не требуют сети.
-Для проверки миграций используйте пустую базу PostgreSQL: `alembic upgrade head`, затем `alembic check`.
+- Поддерживаются HTTPS URL `suno.com/s/{code}`, `/song/{id}` и `/playlist/{id}`; query-параметры удаляются при нормализации.
+- Публичная ссылка создаёт карточку, но не считается прямым MP3 URL и не используется для извлечения закрытого аудио.
+- API: `POST /api/tracks/link`, `POST /api/tracks/upload`, `POST /api/tracks/{id}/audio`,
+  `GET /api/tracks`, `GET /api/tracks/{id}`, `GET /api/tracks/{id}/download`,
+  `PATCH /api/tracks/{id}` и `DELETE /api/tracks/{id}`.
+- MP3/WAV API importer проверяет сигнатуру/структуру и метаданные через Mutagen; извлекает длительность, название, исполнителя и ID3 cover.
+- Загрузку можно прикрепить к карточке ссылки через кнопку в карточке трека.
+- Все таблицы приложения и `alembic_version` находятся в `suno_app`; миграция `0004_audio_library` добавляет аудио-метаданные и backend storage поля.
+- Локальное хранилище использует `MEDIA_DIR`; для S3-совместимого хранилища задайте `S3_BUCKET`, `S3_ENDPOINT_URL`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_DEFAULT_REGION`.
+- Изменение/удаление API закрыто `LIBRARY_ADMIN_TOKEN` через заголовок `X-Admin-Token`. Если токен не задан, операции закрыты.
+- Публичные посетители по-прежнему могут просматривать, добавлять ссылки и загружать аудио, но не могут редактировать/удалять записи.
+
+### Обновление V3.5 → V3.6
+
+1. Сделайте резервную копию Neon и `MEDIA_DIR` / S3 bucket.
+2. Обновите код и переменные окружения, сохранив прежний `DATABASE_URL` и `APP_DB_SCHEMA=suno_app`.
+3. Установите зависимости и выполните `alembic upgrade head` (Render запускает миграции по Docker entrypoint/start command).
+4. Проверьте `/health`, `/api/tracks` и загрузите тестовый MP3/WAV.
+5. Для постоянного хранения на Render используйте Persistent Disk либо настройте S3 bucket. Не используйте эфемерный диск для единственной копии аудио.
+
+
+### Ручное заполнение метаданных
+В форме добавления Suno-ссылки можно указать название, автора и загрузить JPEG/PNG/WebP обложку (до 8 МБ). API `POST /api/tracks/link` также принимает `title` и `artist`.
+
+### Административный API
+Для `PATCH /api/tracks/{id}` и `DELETE /api/tracks/{id}` передавайте заголовок `X-Admin-Token: <LIBRARY_ADMIN_TOKEN>`. Не помещайте административный токен в JavaScript или публичную страницу.

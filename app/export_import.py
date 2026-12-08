@@ -1,6 +1,5 @@
 import csv, io, json, re
 from pathlib import PurePosixPath
-from app.providers.suno import validate_suno_url
 AUDIO_EXT={".mp3",".wav",".m4a",".flac",".ogg"}
 IMAGE_EXT={".jpg",".jpeg",".png",".webp"}
 def norm(v): return re.sub(r"[^a-z0-9]+","",str(v or "").lower())
@@ -52,7 +51,5 @@ def mapped(row):
     tags=get("tags","style","style_prompt","styles")
     if isinstance(tags,list):tags=", ".join(map(str,tags))
     url=get("source_url","share_url","url")
-    if url:
-        try: url=validate_suno_url(str(url))
-        except ValueError: url=None
+    if url and not str(url).startswith("https://suno.com/"):url=None
     return {"title":str(get("title","name") or "")[:300] or None,"artist":str(get("artist","display_name","username") or "")[:200] or None,"lyrics":str(get("lyrics","prompt","lyric") or "")[:50000] or None,"tags":str(tags or "")[:500] or None,"source_url":str(url)[:2000] if url else None}
