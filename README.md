@@ -92,3 +92,15 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000
 
 
 PostgreSQL: таблицы приложения размещаются в отдельной схеме `suno_app` (переменная Render `APP_DB_SCHEMA`, по умолчанию `suno_app`), чтобы не конфликтовать с таблицами других приложений в `public`.
+
+
+### PostgreSQL schema isolation (V3.4)
+
+The application stores its tables in the dedicated PostgreSQL schema `suno_app`
+by default. The connection hook creates that schema and sets `search_path` while
+the DBAPI connection is in autocommit mode. This is intentional: otherwise the
+initial `CREATE SCHEMA` / `SET search_path` statements can be rolled back when
+SQLAlchemy returns a connection to the pool, and Alembic may accidentally inspect
+`public.users` (which can belong to another application). You can override the
+schema with `APP_DB_SCHEMA` using a simple PostgreSQL identifier. Do not delete
+or rename existing `public` tables.

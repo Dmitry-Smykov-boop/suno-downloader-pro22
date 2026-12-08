@@ -37,13 +37,23 @@ def _set_application_schema(dbapi_connection, connection_record):
     """Create and select the app-owned schema on each PostgreSQL connection."""
     if engine.dialect.name != "postgresql":
         return
-    cursor = dbapi_connection.cursor()
+    # psycopg starts with autocommit disabled. DDL/SET executed here would
+    # otherwise belong to an implicit transaction that SQLAlchemy rolls back
+    # when the connection is returned to the pool. That rollback silently
+    # restores the default search_path (usually "$user", public), causing
+    # Alembic to inspect public.users instead of suno_app.users.
+    previous_autocommit = dbapi_connection.autocommit
+    cursor = None
     try:
+        dbapi_connection.autocommit = True
+        cursor = dbapi_connection.cursor()
         # APP_DB_SCHEMA is restricted to safe identifier characters above.
         cursor.execute(f'CREATE SCHEMA IF NOT EXISTS "{APP_DB_SCHEMA}"')
         cursor.execute(f'SET search_path TO "{APP_DB_SCHEMA}", public')
     finally:
-        cursor.close()
+        if cursor is not None:
+            cursor.close()
+        dbapi_connection.autocommit = previous_autocommit
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 
 

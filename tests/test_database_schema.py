@@ -26,9 +26,14 @@ def test_postgres_schema_setup_uses_dedicated_schema():
     class Connection:
         def __init__(self):
             self.cursor_instance = Cursor()
+            self.autocommit = False
         def cursor(self):
             return self.cursor_instance
 
-    # The listener checks the actual engine dialect; this test asserts the
-    # expected statements through a PostgreSQL engine in production.
-    assert APP_DB_SCHEMA == "suno_app"
+    connection = Connection()
+    _set_application_schema(connection, None)
+    assert connection.autocommit is False
+    assert connection.cursor_instance.statements == [
+        f'CREATE SCHEMA IF NOT EXISTS "{APP_DB_SCHEMA}"',
+        f'SET search_path TO "{APP_DB_SCHEMA}", public',
+    ]
