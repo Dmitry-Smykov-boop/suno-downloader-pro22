@@ -1,56 +1,156 @@
 {% extends "base.html" %}
 {% block content %}
-<section class="hero"><div><p class="eyebrow">YOUR MUSIC SPACE</p><h1>Песня по ссылке.<br><span>Всё доступное — здесь.</span></h1><p class="muted">Вставь ссылку Suno — проверим публичную страницу, найдём доступное аудио и соберём полный набор файлов. Никаких Cookie и обхода ограничений.</p></div><div class="stat"><strong>{{ count }}</strong><span>ТРЕКОВ В БИБЛИОТЕКЕ</span></div></section>
-<section class="grid two">
-<div class="card"><h2>↗ Добавить публичную ссылку Suno</h2><p class="muted small">Поддерживаются /s/, /song/ и /playlist/. Сначала проверим публичные метаданные, затем сохраним карточку.</p>
-<form id="suno-link-form" action="/import/link" method="post" enctype="multipart/form-data" class="stack">
-<input id="suno-url" name="url" type="url" placeholder="https://suno.com/s/..." required>
-<div class="grid two"><input id="suno-title" name="title" placeholder="Название (автоматически, если доступно)"><input id="suno-artist" name="artist" placeholder="Автор (необязательно)"></div>
-<button id="suno-preview-btn" type="button" class="secondary">Проверить ссылку и метаданные</button>
-<div id="suno-preview" class="small muted" aria-live="polite"></div>
-<label class="small muted">Или добавить свою обложку JPEG / PNG / WebP<input name="cover" type="file" accept=".jpg,.jpeg,.png,.webp"></label>
-<button class="primary">Сохранить трек в библиотеку</button>
-</form></div>
-<div class="card"><h2>⇧ Импортировать аудио</h2><p class="muted small">Загрузи MP3/WAV, экспортированный официально или предоставленный тобой. После импорта его можно прикрепить к карточке ссылки.</p><form action="/upload" method="post" enctype="multipart/form-data" class="stack"><input type="file" name="files" accept=".mp3,.wav,.m4a,.flac,.ogg,.zip" multiple required><button class="primary">Загрузить в библиотеку</button></form></div>
+<section class="hero">
+  <div>
+    <p class="eyebrow">SUNO DOWNLOADER</p>
+    <h1>Скачивание музыки Suno по ссылке</h1>
+    <p class="muted">Вставьте публичную ссылку на песню Suno, чтобы получить метаданные, обложку, текст и аудио.</p>
+  </div>
 </section>
-{% if jobs %}<section class="card" style="margin-top:18px"><h2>Очередь импорта</h2>{% for job in jobs %}<p class="small">Задание #{{ job.id }} · <span class="pill">{{ job.status }}</span> · Импортировано: {{ job.imported_count }}{% if job.error_text %} · {{ job.error_text }}{% endif %}</p>{% endfor %}</section>{% endif %}
-<section class="library-head"><div><p class="eyebrow">COLLECTION</p><h2>Общая библиотека</h2></div><form method="get" action="/" class="search"><input name="q" value="{{ q }}" placeholder="Поиск по названию или тегам"><select name="source_type"><option value="">Все источники</option><option value="suno_link" {% if source_type == 'suno_link' %}selected{% endif %}>Ссылки Suno</option><option value="upload" {% if source_type == 'upload' %}selected{% endif %}>Аудиофайлы</option></select><select name="sort"><option value="newest" {% if sort == 'newest' %}selected{% endif %}>Новые</option><option value="oldest" {% if sort == 'oldest' %}selected{% endif %}>Старые</option><option value="title" {% if sort == 'title' %}selected{% endif %}>По названию</option></select><button class="secondary">Найти</button></form></section>
-<div class="tracks">{% for track in tracks %}<article class="track card"><div class="cover">{% if track.cover_name %}<img src="/covers/{{ track.id }}" alt="Обложка">{% else %}♫{% endif %}</div><div class="track-info"><strong>{{ track.title }}</strong><span class="muted small">{{ track.artist or ('Аудиофайл' if track.file_name else 'Ссылка Suno') }}{% if track.duration_seconds %} · {{ (track.duration_seconds // 60)|int }}:{{ "%02d"|format((track.duration_seconds % 60)|int) }}{% endif %}{% if track.tags %} · {{ track.tags }}{% endif %}</span><span class="pill {{ 'good' if track.file_name else '' }}">{{ 'Аудио доступно' if track.file_name else 'Только ссылка' }}</span><span class="muted small">{{ 'Suno' if track.source_url else 'Загрузка' }} · {{ track.created_at.strftime('%d.%m.%Y') if track.created_at else '' }}</span>{% if track.source_url %}<a class="tiny-link" href="/tracks/{{ track.id }}/official-export">Открыть публичную страницу Suno ↗</a>{% endif %}{% if track.lyrics %}<details><summary class="tiny-link">Показать текст песни</summary><pre class="lyrics">{{ track.lyrics }}</pre></details>{% endif %}</div><div class="track-actions">{% if track.file_name %}<audio controls preload="none" src="/media/{{ track.id }}"></audio><a class="tiny-link" href="/tracks/{{ track.id }}/download">Скачать аудио</a>{% elif track.source_url %}<p class="muted small">Аудиофайл пока не прикреплён. Проверьте наличие прямого публичного аудио или используйте официальный экспорт.</p><button class="secondary smallbtn" type="button" onclick="resolveAudio({{ track.id }}, this)">Найти и скачать публичное аудио</button><form action="/tracks/{{ track.id }}/audio" method="post" enctype="multipart/form-data" class="attach-form"><input type="file" name="file" accept=".mp3,.wav,.m4a,.flac,.ogg" required><button class="secondary smallbtn">Прикрепить аудио</button></form>{% endif %}<a class="tiny-link" href="/api/tracks/{{ track.id }}/asset-pack">↓ Скачать Complete Asset Pack ZIP</a></div></article>{% else %}<div class="empty card"><div class="logo">♫</div><h3>Библиотека пока пуста</h3><p class="muted">Добавь публичную ссылку или загрузи аудиофайл.</p></div>{% endfor %}</div>
+
+<section class="grid two">
+  <div class="card">
+    <h2>↗ Добавить ссылку Suno</h2>
+    <p class="muted small">Поддерживаются форматы: <code>/s/CODE</code>, <code>/song/ID</code>, <code>/playlist/ID</code></p>
+    <form id="sunoLinkForm" action="/import/link" method="post" enctype="multipart/form-data" class="stack">
+      <input id="sunoUrl" name="url" type="url" placeholder="https://suno.com/s/..." required>
+      <div class="grid two">
+        <input id="sunoTitle" name="title" placeholder="Название (автоматически)">
+        <input id="sunoArtist" name="artist" placeholder="Автор (необязательно)">
+      </div>
+      <button id="sunoPreviewBtn" type="button" class="secondary">Проверка и сохранение</button>
+      <div id="sunoPreview" class="small muted" aria-live="polite"></div>
+      <label class="small muted">Или добавьте обложку: <input name="cover" type="file" accept=".jpg,.jpeg,.png,.webp"></label>
+      <button type="submit" class="primary">Сохранить трек в библиотеку</button>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2>⇧ Импортировать аудио</h2>
+    <p class="muted small">Загрузите MP3/WAV файл, экспортированный официально из Suno, или свой файл. После импорта его можно прикрепить к карточке ссылки.</p>
+    <form action="/upload" method="post" enctype="multipart/form-data" class="stack">
+      <input type="file" name="files" accept=".mp3,.wav,.m4a,.flac,.ogg,.zip" multiple required>
+      <button type="submit" class="primary">Загрузить в библиотеку</button>
+    </form>
+  </div>
+</section>
+
+<section class="library-head">
+  <div>
+    <p class="eyebrow">БИБЛИОТЕКА</p>
+    <h2>Общая библиотека</h2>
+  </div>
+  <form method="get" action="/" class="search">
+    <input name="q" value="{{ q }}" placeholder="Поиск по названию или тегам">
+    <select name="source_type">
+      <option value="">Все источники</option>
+      <option value="suno_link" {% if source_type == 'suno_link' %}selected{% endif %}>Ссылки Suno</option>
+      <option value="upload" {% if source_type == 'upload' %}selected{% endif %}>Аудиофайлы</option>
+    </select>
+    <select name="sort">
+      <option value="newest" {% if sort == 'newest' %}selected{% endif %}>Новые</option>
+      <option value="oldest" {% if sort == 'oldest' %}selected{% endif %}>Старые</option>
+      <option value="title" {% if sort == 'title' %}selected{% endif %}>По названию</option>
+    </select>
+    <button class="secondary">Найти</button>
+  </form>
+</section>
+
+<div class="tracks">
+{% for track in tracks %}
+  <article class="track card">
+    <div class="cover">
+      {% if track.cover_name %}<img src="/covers/{{ track.id }}" alt="Обложка">{% else %}♫{% endif %}
+    </div>
+    <div class="track-info">
+      <strong>{{ track.title }}</strong>
+      <span class="muted small">{{ track.artist or (track.source_url and 'Suno') or (track.file_name and 'Файл') or 'Без источника' }}{% if track.duration_seconds %} · {{ (track.duration_seconds // 60)|int }}:{{ "%02d"|format((track.duration_seconds % 60)|int) }}{% endif %}{% if track.tags %} · {{ track.tags }}{% endif %}</span>
+      <span class="pill {{ 'good' if track.file_name else '' }}">{{ 'Аудио доступно' if track.file_name else 'Только ссылка' }}</span>
+      <span class="muted small">{{ 'Suno' if track.source_url else 'Загрузка' }} · {{ track.created_at.strftime('%d.%m.%Y') if track.created_at else '' }}</span>
+      {% if track.source_url %}
+        <a class="tiny-link" href="/tracks/{{ track.id }}/official-export">Открыть публичную страницу Suno ↗</a>
+      {% endif %}
+      {% if track.lyrics %}
+        <details>
+          <summary class="tiny-link">Показать текст песни</summary>
+          <pre class="lyrics">{{ track.lyrics }}</pre>
+        </details>
+      {% endif %}
+    </div>
+    <div class="track-actions">
+      {% if track.file_name %}
+        <audio controls preload="none" src="/media/{{ track.id }}"></audio>
+        <a class="tiny-link" href="/tracks/{{ track.id }}/download">Скачать аудио</a>
+        {% if track.lyrics %}
+          <a class="tiny-link" href="/api/tracks/{{ track.id }}/asset-pack">↓ Полный набор (ZIP)</a>
+        {% endif %}
+      {% elif track.source_url %}
+        <p class="muted small">Аудиофайл пока не прикреплён. Нажмите «Проверка и сохранение» выше, чтобы попробовать найти публичное аудио.</p>
+        <button class="secondary smallbtn" type="button" onclick="resolveAudio({{ track.id }}, this)">Найти публичное аудио</button>
+        <form action="/tracks/{{ track.id }}/audio" method="post" enctype="multipart/form-data" class="attach-form">
+          <input type="file" name="file" accept=".mp3,.wav,.m4a,.flac,.ogg" required>
+          <button type="submit" class="secondary smallbtn">Прикрепить аудио</button>
+        </form>
+      {% endif %}
+      <a class="tiny-link" href="/api/tracks/{{ track.id }}/asset-pack">↓ Скачать Complete Asset Pack ZIP</a>
+    </div>
+  </article>
+{% else %}
+  <div class="empty card"><div class="logo">♫</div><h3>Библиотека пока пуста</h3><p class="muted">Добавь публичную ссылку или загрузи аудиофайл.</p></div>
+{% endfor %}
+</div>
+</section>
+
 <script>
 async function resolveAudio(id, button) {
-  const original=button.textContent; button.disabled=true; button.textContent='Проверяем публичный источник…';
-  try { const r=await fetch(`/api/tracks/${id}/resolve-audio`, {method:'POST'}); const d=await r.json();
-    if(!r.ok) throw new Error(d.detail || 'Аудио недоступно');
-    alert(d.message || 'Аудио добавлено'); location.reload();
-  } catch(e) { alert(e.message); button.disabled=false; button.textContent=original; }
+  const original = button.textContent;
+  button.disabled = true;
+  button.textContent = 'Проверяем публичный источник…';
+  try {
+    const r = await fetch(`/api/tracks/${id}/resolve-audio`, {method: 'POST'});
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'Аудио недоступно');
+    alert(d.message || 'Аудио добавлено');
+    location.reload();
+  } catch (e) {
+    alert(e.message);
+  } finally {
+    button.disabled = false;
+    button.textContent = original;
+  }
 }
+
 (() => {
- const btn=document.getElementById('suno-preview-btn');
- const url=document.getElementById('suno-url');
- const title=document.getElementById('suno-title');
- const artist=document.getElementById('suno-artist');
- const box=document.getElementById('suno-preview');
- if(!btn) return;
- btn.addEventListener('click', async () => {
-   box.textContent='Проверяем публичную страницу Suno…'; btn.disabled=true;
-   try {
-     const response=await fetch('/api/suno/preview?url='+encodeURIComponent(url.value));
-     const data=await response.json();
-     if(!response.ok) throw new Error(data.detail || 'Не удалось проверить ссылку');
-     if(data.title && !title.value) title.value=data.title;
-     if(data.artist && !artist.value) artist.value=data.artist;
-     const parts=[];
-     parts.push(data.metadata_available ? 'Публичные метаданные найдены.' : 'Страница доступна, но метаданные не предоставлены.');
-     if(data.title) parts.push('Название: '+data.title);
-     if(data.artist) parts.push('Автор: '+data.artist);
-     if(data.cover_url) parts.push('Обложка доступна; будет сохранена при добавлении, если CDN разрешает публичное получение.');
-     if(data.lyrics) parts.push('Текст песни найден.');
-     parts.push(data.audio_note || 'Прямой аудиофайл не обнаружен.');
-     if(data.audio_available) parts.push('Можно попробовать загрузить публичный оригинал после сохранения карточки.');
-     box.textContent=parts.join(' ');
-   } catch(e) { box.textContent=e.message+' Ссылку можно сохранить вручную.'; }
-   finally { btn.disabled=false; }
- });
+  const btn = document.getElementById('sunoPreviewBtn');
+  const url = document.getElementById('sunoUrl');
+  const title = document.getElementById('sunoTitle');
+  const artist = document.getElementById('sunoArtist');
+  const box = document.getElementById('sunoPreview');
+  if (!btn) return;
+  btn.addEventListener('click', async () => {
+    box.textContent = 'Проверяем публичную страницу Suno…';
+    btn.disabled = true;
+    try {
+      const response = await fetch('/api/suno/preview?url=' + encodeURIComponent(url.value));
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'Не удалось проверить ссылку');
+      if (data.title && !title.value) title.value = data.title;
+      if (data.artist && !artist.value) artist.value = data.artist;
+      const parts = [];
+      parts.push(data.metadata_available ? 'Публичные метаданные найдены.' : 'Страница доступна, но метаданные не предоставлены.');
+      if (data.title) parts.push('Название: ' + data.title);
+      if (data.artist) parts.push('Автор: ' + data.artist);
+      if (data.cover_url) parts.push('Обложка доступна; будет сохранена при добавлении, если CDN разрешает публичное получение.');
+      if (data.lyrics) parts.push('Текст песни найден.');
+      if (data.audio_available) parts.push('Можно попробовать загрузить публичный оригинал после сохранения карточки.');
+      parts.push(data.audio_note || 'Прямой аудиофайл не обнаружен.');
+      box.textContent = parts.join(' ');
+    } catch (e) {
+      box.textContent = e.message + ' Ссылку можно сохранить вручную.';
+    } finally {
+      btn.disabled = false;
+    }
+  });
 })();
 </script>
 {% endblock %}
